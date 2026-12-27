@@ -1,0 +1,61 @@
+0 verbose cli C:\Program Files\nodejs\node.exe C:\Program Files\nodejs\node_modules\npm\bin\npm-cli.js
+1 info using npm@11.16.0
+2 info using node@v24.18.0
+3 silly config load:file:C:\Program Files\nodejs\node_modules\npm\npmrc
+4 silly config load:file:F:\Proj AI_STUDIO\YOGA\YogaOS\frontend\.npmrc
+5 silly config load:file:C:\Users\Windows 10\.npmrc
+6 silly config load:file:C:\Users\Windows 10\AppData\Roaming\npm\etc\npmrc
+7 verbose title npm install
+8 verbose argv "install" "--registry" "https://registry.npmmirror.com" "--cache" ".npm-cache" "--no-audit" "--no-fund" "--fetch-retries" "5" "--fetch-retry-mintimeout" "2000" "--fetch-retry-maxtimeout" "60000"
+9 verbose logfile logs-max:10 dir:F:\Proj AI_STUDIO\YOGA\YogaOS\frontend\.npm-cache\_logs\2026-12-26T17_51_44_257Z-
+10 verbose logfile F:\Proj AI_STUDIO\YOGA\YogaOS\frontend\.npm-cache\_logs\2026-12-26T17_51_44_257Z-debug-0.log
+11 silly logfile done cleaning log files
+12 silly packumentCache heap:4496293888 maxSize:1124073472 maxEntrySize:562036736
+13 silly idealTree buildDeps
+14 silly fetch manifest next@^15.3.0
+15 silly packumentCache full:https://registry.npmmirror.com/next cache-miss
+16 http fetch GET https://registry.npmmirror.com/next attempt 1 failed with ECONNRESET
+17 http fetch GET https://registry.npmmirror.com/next attempt 2 failed with ECONNRESET
+18 http fetch GET https://registry.npmmirror.com/next attempt 3 failed with ECONNRESET
+19 http fetch GET https://registry.npmmirror.com/next attempt 4 failed with ECONNRESET
+20 http fetch GET https://registry.npmmirror.com/next attempt 5 failed with ECONNRESET
+21 http fetch GET https://registry.npmmirror.com/next attempt 6 failed with ECONNRESET
+22 silly fetch manifest react@^19.0.0
+23 silly packumentCache full:https://registry.npmmirror.com/react cache-miss
+24 http fetch GET https://registry.npmmirror.com/react attempt 1 failed with ECONNRESET
+25 http fetch GET https://registry.npmmirror.com/react attempt 2 failed with ECONNRESET
+26 http fetch GET https://registry.npmmirror.com/react attempt 3 failed with ECONNRESET
+27 http fetch GET https://registry.npmmirror.com/react attempt 4 failed with ECONNRESET
+28 http fetch GET https://registry.npmmirror.com/react attempt 5 failed with ECONNRESET
+29 http fetch GET https://registry.npmmirror.com/react attempt 6 failed with ECONNRESET
+30 silly fetch manifest react-dom@^19.0.0
+31 silly packumentCache full:https://registry.npmmirror.com/react-dom cache-miss
+32 http fetch GET https://registry.npmmirror.com/react-dom attempt 1 failed with ECONNRESET
+33 http fetch GET https://registry.npmmirror.com/react-dom attempt 2 failed with ECONNRESET
+34 http fetch GET https://registry.npmmirror.com/react-dom attempt 3 failed with ECONNRESET
+35 http fetch GET https://registry.npmmirror.com/react-dom attempt 4 failed with ECONNRESET
+36 http fetch GET https://registry.npmmirror.com/react-dom attempt 5 failed with ECONNRESET
+37 http fetch GET https://registry.npmmirror.com/react-dom attempt 6 failed with ECONNRESET
+38 silly fetch manifest @types/node@^22.0.0
+39 silly packumentCache full:https://registry.npmmirror.com/@types%2fnode cache-miss
+40 http fetch GET https://registry.npmmirror.com/@types%2fnode attempt 1 failed with ECONNRESET
+41 http fetch GET https://registry.npmmirror.com/@types%2fnode attempt 2 failed with ECONNRESET
+42 http fetch GET https://registry.npmmirror.com/@types%2fnode attempt 3 failed with ECONNRESET
+43 http fetch GET https://registry.npmmirror.com/@types%2fnode attempt 4 failed with ECONNRESET
+44 http fetch GET https://registry.npmmirror.com/@types%2fnode attempt 5 failed with ECONNRESET
+45 http fetch GET https://registry.npmmirror.com/@types%2fnode attempt 6 failed with ECONNRESET
+46 silly fetch manifest @types/react@^19.0.0
+47 silly packumentCache full:https://registry.npmmirror.com/@types%2freact cache-miss
+48 http fetch GET https://registry.npmmirror.com/@types%2freact attempt 1 failed with ECONNRESET
+49 http fetch GET https://registry.npmmirror.com/@types%2freact attempt 2 failed with ECONNRESET
+50 http fetch GET https://registry.npmmirror.com/@types%2freact attempt 3 failed with ECONNRESET
+51 http fetch GET https://registry.npmmirror.com/@types%2freact attempt 4 failed with ECONNRESET
+52 http fetch GET https://registry.npmmirror.com/@types%2freact attempt 5 failed with ECONNRESET
+53 http fetch GET https://registry.npmmirror.com/@types%2freact attempt 6 failed with ECONNRESET
+54 silly fetch manifest @types/react-dom@^19.0.0
+55 silly packumentCache full:https://registry.npmmirror.com/@types%2freact-dom cache-miss
+56 http fetch GET https://registry.npmmirror.com/@types%2freact-dom attempt 1 failed with ECONNRESET
+57 http fetch GET https://registry.npmmirror.com/@types%2freact-dom attempt 2 failed with ECONNRESET
+58 http fetch GET https://registry.npmmirror.com/@types%2freact-dom attempt 3 failed with ECONNRESET
+59 http fetch GET https://registry.npmmirror.com/@types%2freact-dom attempt 4 failed with ECONNRESET
+60 http fetch GET https://registry.npmmirror.com/@types%2freact-dom attempt 5 failed with ECONNRESET

@@ -1,0 +1,157 @@
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.api.knowledge import router as knowledge_router
+from app.api.voice import router as voice_router
+from app.core.db import get_db
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    decode_token,
+    hash_password,
+    verify_password,
+)
+from app.dependencies import current_user, studio_access
+from app.models import (
+    Membership,
+    Organization,
+    Role,
+    Student,
+    User,
+)
+from app.schemas import (
+    LoginRequest,
+    MemberRead,
+    OrganizationCreate,
+    OrganizationMembershipRead,
+    OrganizationRead,
+    RefreshRequest,
+    RegisterRequest,
+    StudentCreate,
+    StudentRead,
+    StudentUpdate,
+    TokenPair,
+    UserRead,
+)
+
+router = APIRouter()
+router.include_router(knowledge_router)
+router.include_router(voice_router)
+
+
+@router.post("/auth/register", response_model=TokenPair, status_code=status.HTTP_201_CREATED)
+async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    if await db.scalar(select(User).where(User.email == payload.email)):
+        raise HTTPException(status_code=409, detail="Email is already registered")
+    user = User(email=payload.email, password_hash=hash_password(payload.password), full_name=payload.full_name)
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return TokenPair(access_token=create_access_token(str(user.id)), refresh_token=create_refresh_token(str(user.id)))
+
+
+@router.post("/auth/login", response_model=TokenPair)
+async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
+    user = await db.scalar(select(User).where(User.email == payload.email))
+    if not user or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    return TokenPair(access_token=create_access_token(str(user.id)), refresh_token=create_refresh_token(str(user.id)))
+
+
+@router.post("/auth/refresh", response_model=TokenPair)
+async def refresh(payload: RefreshRequest, db: AsyncSession = Depends(get_db)):
+    try:
+        user_id = uuid.UUID(decode_token(payload.refresh_token, expected_type="refresh"))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Invalid token subject") from exc
+    user = await db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="User is inactive or missing")
+    return TokenPair(access_token=create_access_token(str(user.id)), refresh_token=create_refresh_token(str(user.id)))
+
+
+@router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(_: User = Depends(current_user)) -> Response:
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/me", response_model=UserRead)
+async def me(user: User = Depends(current_user)):
+    return user
+
+
+@router.get("/me/organizations", response_model=list[OrganizationMembershipRead])
+async def list_my_organizations(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        select(Membership.organization_id, Organization.name, Organization.slug, Membership.role)
+        .join(Organization, Organization.id == Membership.organization_id)
+        .where(Membership.user_id == user.id)
+        .order_by(Organization.name, Organization.id)
+    )
+    return result.mappings().all()
+
+
+@router.post("/organizations", response_model=OrganizationRead, status_code=status.HTTP_201_CREATED)
+async def create_organization(payload: OrganizationCreate, user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    if await db.scalar(select(Organization).where(Organization.slug == payload.slug)):
+        raise HTTPException(status_code=409, detail="Organization slug is already used")
+    organization = Organization(name=payload.name, slug=payload.slug)
+    db.add(organization)
+    await db.flush()
+    db.add(Membership(user_id=user.id, organization_id=organization.id, role=Role.owner))
+    await db.commit()
+    await db.refresh(organization)
+    return organization
+
+
+@router.get("/organizations/{organization_id}/members", response_model=list[MemberRead])
+async def list_members(access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
+    organization, _ = access
+    result = await db.execute(select(Membership).options(selectinload(Membership.user)).where(Membership.organization_id == organization.id))
+    return result.scalars().all()
+
+
+@router.get("/students", response_model=list[StudentRead])
+async def list_students(organization_id: uuid.UUID, limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0), access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
+    organization, _ = access
+    result = await db.execute(
+        select(Student).where(Student.organization_id == organization.id)
+        .order_by(Student.created_at.desc(), Student.id.desc()).offset(offset).limit(limit)
+    )
+    return result.scalars().all()
+
+
+@router.post("/students", response_model=StudentRead, status_code=status.HTTP_201_CREATED)
+async def create_student(organization_id: uuid.UUID, payload: StudentCreate, access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
+    organization, _ = access
+    student = Student(organization_id=organization.id, **payload.model_dump())
+    db.add(student)
+    await db.commit()
+    await db.refresh(student)
+    return student
+
+
+@router.get("/students/{student_id}", response_model=StudentRead)
+async def get_student(student_id: uuid.UUID, organization_id: uuid.UUID, access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
+    organization, _ = access
+    student = await db.scalar(select(Student).where(Student.id == student_id, Student.organization_id == organization.id))
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    return student
+
+
+@router.patch("/students/{student_id}", response_model=StudentRead)
+async def update_student(student_id: uuid.UUID, organization_id: uuid.UUID, payload: StudentUpdate, access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
+    organization, _ = access
+    student = await db.scalar(select(Student).where(Student.id == student_id, Student.organization_id == organization.id))
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(student, field, value)
+    await db.commit()
+    await db.refresh(student)
+    return student
