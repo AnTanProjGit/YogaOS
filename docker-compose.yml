@@ -1,6 +1,7 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    build:
+      context: ./docker/postgres
     environment:
       POSTGRES_DB: yogaos
       POSTGRES_USER: yogaos
@@ -15,5 +16,14 @@ services:
       timeout: 5s
       retries: 10
 
+  ollama:
+    image: ollama/ollama:0.13.5
+    profiles: [ai]
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+
 volumes:
   postgres_data:
+  ollama_data:

@@ -1,8 +1,8 @@
 import { backLink, bindForm, date, esc, field, fieldProblem, formMessages, heading, icon, loading, loadError, stateCard } from "../ui.js";
-import { bindVoiceQuestion } from "../voice.js";
+import { adminRoles } from "../session.js";
 
 const sourcesPath = "/knowledge/sources";
-const sourcePath = (id) => `/library/${encodeURIComponent(id)}`;
+export const sourcePath = (id) => `/library/${encodeURIComponent(id)}`;
 const chunksPath = (id) => `${sourcesPath}/${encodeURIComponent(id)}/chunks`;
 const allowedFiles = ".txt,.md,.csv,.json,.pdf,.docx,.png,.jpg,.jpeg,.gif,.webp,.mp4,.m4v,.mov,.webm";
 const maxFileBytes = 32 * 1024 * 1024;
@@ -194,7 +194,7 @@ function chunksView(target, route, chunks, link, status) {
 async function sourceDetail(target, route, ctx) {
   target.innerHTML = `${heading("Материал", "", '<a class="button secondary" href="#/ai">' + icon("spark", 18) + ' Задать вопрос</a>')}
     <section class="panel detail-body source-detail">${backLink("/library", "К библиотеке")}
-      <div id="source-header">${loading}</div><div id="source-file"></div>
+      <div id="source-header">${loading}</div><div id="source-publication"></div><div id="source-file"></div>
       <div id="source-context"></div><div id="source-chunks"></div>
     </section>`;
   const header = target.querySelector("#source-header");
@@ -210,6 +210,19 @@ async function sourceDetail(target, route, ctx) {
       ${source.status === "draft" || source.status === "failed" ? `<form class="index-form">${formMessages}
         <button type="submit" class="button primary">Индексировать</button></form>` : ""}</div>
       ${source.processing_error ? `<p class="notice" role="status">${esc(source.processing_error)}</p>` : ""}`;
+    if (adminRoles.has(ctx.studio.role) && source.status === "indexed") {
+      const publication = target.querySelector("#source-publication");
+      publication.innerHTML = `<details class="context-panel"><summary>${source.student_visible ? "Доступен ученикам" : "Доступ для учеников"}</summary>
+        <form class="stack"><p class="notice">Открывайте только учебные материалы о йоге и её философии, проверенные на персональные данные.</p>
+        ${formMessages}<div><button class="button secondary" type="submit">
+        ${source.student_visible ? "Снять публикацию для учеников" : "Открыть ученикам"}</button></div></form></details>`;
+      bindForm(publication.querySelector("form"), async () => {
+        await ctx.request(url + "/student-publication", {
+          method: "PUT", body: { visible: !source.student_visible, indexed_at: source.indexed_at },
+        });
+        if (!ctx.signal.aborted) ctx.render();
+      }, { signal: ctx.signal });
+    }
     if (source.file) {
       showFile(target.querySelector("#source-file"), source, ctx);
       const contextPanel = target.querySelector("#source-context");
@@ -272,59 +285,4 @@ export async function showLibrary(target, route, ctx) {
   } catch (error) {
     if (!ctx.signal.aborted) container.innerHTML = loadError(error);
   }
-}
-
-function showAnswer(target, entry, link) {
-  if (!entry) {
-    target.innerHTML = stateCard("Задайте вопрос", "Совпадения из проиндексированных материалов появятся здесь.", "", "spark");
-    return;
-  }
-  const { question, result } = entry;
-  target.innerHTML = `<div class="answer-content"><p class="eyebrow">Ваш вопрос</p><p class="asked-question">${esc(question)}</p>
-    ${result.grounded ? `<h2>Фрагменты из базы знаний</h2>
-    <p class="answer-text">${esc(result.answer)}</p>
-    <h3>Источники</h3><ul class="citation-list">${result.citations.map((citation) =>
-    `<li><a href="#${link(sourcePath(citation.source_id) + "/chunks/" + encodeURIComponent(citation.chunk_id))}">
-      ${icon("file", 18)} <span>${esc(citation.title)} <small>Фрагмент ${citation.chunk_index + 1}</small></span> ${icon("diagonal", 16)}</a></li>`).join("")}</ul>` :
-    stateCard("Недостаточно материалов", result.answer, '<a class="button secondary" href="#/library">Открыть библиотеку</a>', "book")}
-    </div>`;
-}
-
-export function showAi(target, ctx) {
-  const memory = ctx.memory.ai;
-  target.innerHTML = `${heading("Репетитор", "Поиск по проиндексированным материалам вашей студии.",
-    '<a class="button secondary" href="#/library">' + icon("book", 18) + ' Библиотека</a>')}
-    <div class="ai-workspace"><section class="panel detail-body"><h2>Вопрос по материалам</h2>
-    <form class="stack">${field("question", "Ваш вопрос", { value: memory.question, type: "textarea",
-      attrs: 'required minlength="2" maxlength="2000" rows="5" placeholder="Например, что такое диафрагмальное дыхание?"' })}
-    ${formMessages}<div class="button-row">
-      <button type="submit" class="button primary">Найти в материалах</button>
-      <button type="button" class="button secondary voice-button" aria-pressed="false" aria-describedby="voice-status">${icon("mic", 18)} Голосом</button>
-    </div><p id="voice-status" class="voice-status" role="status"></p></form>
-    </section><section class="panel answer-panel" id="answer" aria-live="polite" aria-label="Результат поиска"></section></div>`;
-  const answer = target.querySelector("#answer");
-  showAnswer(answer, memory.entry, ctx.link);
-  const input = target.querySelector("#field-question");
-  input.oninput = () => { memory.question = input.value; };
-  bindVoiceQuestion(target.querySelector(".voice-button"), target.querySelector("#voice-status"), ctx, (text) => {
-    input.value = text.slice(0, input.maxLength);
-    memory.question = input.value;
-    input.focus();
-  });
-  bindForm(target.querySelector("form"), async ({ question }) => {
-    question = question.trim();
-    if (question.length < 2) throw fieldProblem("question", "Введите не менее 2 символов.");
-    answer.innerHTML = loading;
-    try {
-      const result = await ctx.request("/ai/ask", {
-        method: "POST", body: { question, organization_id: ctx.studio.organization_id }, scoped: false,
-      });
-      if (ctx.signal.aborted) return;
-      memory.entry = { question, result };
-      showAnswer(answer, memory.entry, ctx.link);
-    } catch (error) {
-      if (!ctx.signal.aborted) showAnswer(answer, memory.entry, ctx.link);
-      throw error;
-    }
-  }, { signal: ctx.signal });
 }

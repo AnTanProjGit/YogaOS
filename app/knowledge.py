@@ -1,3 +1,4 @@
+import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -5,17 +6,22 @@ from io import BytesIO
 from pathlib import PurePosixPath
 from zipfile import ZipFile
 
+import httpx
 from defusedxml.ElementTree import fromstring
 from fastapi import HTTPException
 from pypdf import PdfReader
-from sqlalchemy import delete, select
+from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 from starlette.concurrency import run_in_threadpool
 
-from app.models import KnowledgeChunk, KnowledgeFile, KnowledgeSource
+from app.core.config import get_settings
+from app.embeddings import EMBEDDING_BATCH_SIZE, EmbeddingError, embed_texts
+from app.models import KnowledgeChunk, KnowledgeChunkEmbedding, KnowledgeFile, KnowledgeSource
 
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_TEXT_CHARS = 2_000_000
+logger = logging.getLogger(__name__)
 
 FORMATS = {
     ".txt": ("text", "text/plain"),
@@ -167,6 +173,34 @@ def split_into_chunks(content: str, chunk_size: int = 1200, overlap: int = 150) 
     return chunks
 
 
+def chunks_without_embeddings(source_id: uuid.UUID | InstrumentedAttribute[uuid.UUID]):
+    return (
+        select(KnowledgeChunk.id, KnowledgeChunk.content)
+        .outerjoin(KnowledgeChunkEmbedding, KnowledgeChunkEmbedding.chunk_id == KnowledgeChunk.id)
+        .where(KnowledgeChunk.source_id == source_id, KnowledgeChunkEmbedding.chunk_id.is_(None))
+    )
+
+
+async def fill_source_embeddings(
+    db: AsyncSession, source_id: uuid.UUID, title: str, embedding_url: str,
+) -> int:
+    query = (
+        chunks_without_embeddings(source_id).order_by(KnowledgeChunk.id).limit(EMBEDDING_BATCH_SIZE)
+    )
+    count = 0
+    async with httpx.AsyncClient(
+        base_url=embedding_url, timeout=httpx.Timeout(90, connect=2), trust_env=False,
+    ) as client:
+        while rows := (await db.execute(query)).all():
+            embeddings = await embed_texts(client, [f"{title}\n{row.content}" for row in rows])
+            await db.execute(insert(KnowledgeChunkEmbedding), [
+                {"chunk_id": row.id, "embedding": embedding}
+                for row, embedding in zip(rows, embeddings, strict=True)
+            ])
+            count += len(rows)
+    return count
+
+
 async def index_source(db: AsyncSession, source: KnowledgeSource) -> None:
     problem = None
     if source.file and source.source_type not in {"image", "video"} and not source.content:
@@ -208,3 +242,8 @@ async def index_source(db: AsyncSession, source: KnowledgeSource) -> None:
     source.status = "indexed"
     source.processing_error = problem
     source.indexed_at = datetime.now(UTC)
+    if embedding_url := get_settings().vector_provider_url:
+        try:
+            await fill_source_embeddings(db, source.id, source.title, str(embedding_url))
+        except EmbeddingError:
+            logger.warning("Vector indexing unavailable for knowledge source %s", source.id)

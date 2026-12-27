@@ -9,39 +9,58 @@ from fastapi import (
     Form,
     Header,
     HTTPException,
+    Query,
     Response,
     UploadFile,
 )
-from sqlalchemy import func, select
+from pydantic import AwareDatetime, BaseModel
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.uploads import LimitedUploadRoute
 from app.core.config import get_settings
 from app.core.db import get_db
-from app.dependencies import STUDIO_ROLES, current_user, organization_access, studio_access
+from app.dependencies import (
+    STUDIO_ROLES,
+    StudioAccess,
+    admin_access,
+    current_user,
+    organization_access,
+    studio_access,
+)
+from app.generation import generate_answer
 from app.knowledge import MAX_FILE_BYTES, build_file_source, index_source
 from app.models import (
+    AiRequest,
     KnowledgeChunk,
     KnowledgeFile,
     KnowledgeSource,
-    Membership,
-    Organization,
     User,
 )
 from app.schemas import (
     AiAskRequest,
     AiAskResponse,
     AiCitation,
+    AiRequestDetail,
+    AiRequestPage,
+    AiRequestRead,
     KnowledgeChunkRead,
     KnowledgeContextUpdate,
     KnowledgeSourceCreate,
     KnowledgeSourceDetail,
     KnowledgeSourceRead,
 )
+from app.search import search_knowledge
+from app.studio_settings import lock_studio, studio_config
 
 router = APIRouter()
 path = "/knowledge/sources"
-StudioAccess = tuple[Organization, Membership]
+history_path = "/ai/requests"
+
+
+class StudentPublication(BaseModel):
+    visible: bool
+    indexed_at: AwareDatetime | None = None
 
 
 class KnowledgeUploadRoute(LimitedUploadRoute):
@@ -133,10 +152,12 @@ async def update_knowledge_context(
     access: StudioAccess = Depends(studio_access),
     db: AsyncSession = Depends(get_db),
 ):
+    await lock_studio(db, access[0].id)
     source = await find_source(db, access[0].id, source_id, lock=True)
     context = (payload.context or "").strip() or None
     if source.context != context:
         source.context = context
+        source.student_visible = False
         if source.status != "draft":
             await index_source(db, source)
         await db.commit()
@@ -149,8 +170,28 @@ async def index_knowledge_source(
     access: StudioAccess = Depends(studio_access),
     db: AsyncSession = Depends(get_db),
 ):
+    await lock_studio(db, access[0].id)
     source = await find_source(db, access[0].id, source_id, lock=True)
+    source.student_visible = False
     await index_source(db, source)
+    await db.commit()
+    return source
+
+
+@router.put(path + "/{source_id}/student-publication", response_model=KnowledgeSourceRead)
+async def set_student_publication(
+    source_id: uuid.UUID,
+    payload: StudentPublication,
+    access: StudioAccess = Depends(admin_access),
+    db: AsyncSession = Depends(get_db),
+):
+    await lock_studio(db, access[0].id)
+    source = await find_source(db, access[0].id, source_id, lock=True)
+    if payload.visible and source.status != "indexed":
+        raise HTTPException(422, "Index the source before publishing")
+    if payload.visible and source.indexed_at != payload.indexed_at:
+        raise HTTPException(409, "Source changed before publishing")
+    source.student_visible = payload.visible
     await db.commit()
     return source
 
@@ -232,41 +273,78 @@ async def ask_ai(
     if membership.role not in STUDIO_ROLES:
         raise HTTPException(403, "Insufficient role")
 
-    result = await db.execute(
-        select(
-            KnowledgeChunk,
-            KnowledgeSource.title,
-            KnowledgeSource.source_type,
-            KnowledgeFile.source_id.is_not(None),
-        )
-        .join(KnowledgeSource, KnowledgeSource.id == KnowledgeChunk.source_id)
-        .outerjoin(KnowledgeFile, KnowledgeFile.source_id == KnowledgeSource.id)
-        .where(KnowledgeSource.organization_id == organization.id, KnowledgeSource.status == "indexed")
-        .order_by(KnowledgeSource.created_at.desc(), KnowledgeSource.id.desc(), KnowledgeChunk.chunk_index)
-    )
-
-    words = set(re.findall(r"[\w-]{3,}", payload.question.lower()))
-    matches = []
-    for row in result.all():
-        chunk, title, source_type, has_file = row
-        terms = set(re.findall(r"[\w-]{3,}", f"{title}\n{chunk.content}".lower()))
-        score = len(words & terms)
-        if score:
-            matches.append((score, chunk, title, source_type, has_file))
-    matches.sort(key=lambda match: match[0], reverse=True)
-
     citations = []
     answers = []
     prefix = get_settings().api_v1_prefix
-    for _, chunk, title, source_type, has_file in matches[:payload.limit]:
-        citations.append(AiCitation(
-            source_id=chunk.source_id, title=title, chunk_id=chunk.id,
-            chunk_index=chunk.chunk_index, source_type=source_type,
-            file_url=(f"{prefix}{path}/{chunk.source_id}/file?organization_id={organization.id}"
-                      if has_file else None),
-        ))
-        answers.append(f"[{title}] {chunk.content}")
-    return AiAskResponse(
-        answer="\n\n".join(answers) or "В базе знаний нет достаточно релевантных материалов для ответа.",
-        citations=citations, grounded=bool(citations),
+    config = await studio_config(db, organization.id)
+    matches = await search_knowledge(
+        db, organization.id, payload.question, payload.limit, config.search_backend,
     )
+    for match in matches:
+        citations.append(AiCitation(
+            source_id=match.source_id, title=match.title, chunk_id=match.id,
+            chunk_index=match.chunk_index, source_type=match.source_type, indexed_at=match.indexed_at,
+            file_url=(f"{prefix}{path}/{match.source_id}/file?organization_id={organization.id}"
+                      if match.has_file else None),
+        ))
+        answers.append(f"[{match.title}] {match.content}")
+    generation_status = "disabled"
+    generated = None
+    if answers and config.llm_provider == "ollama":
+        generation_status, generated = await generate_answer(db, organization.id, payload.question, answers)
+    response = AiAskResponse(
+        answer=generated or "\n\n".join(answers) or "В базе знаний нет достаточно релевантных материалов для ответа.",
+        citations=citations, grounded=bool(citations), generation_status=generation_status,
+    )
+    db.add(AiRequest(
+        organization_id=organization.id, user_id=user.id, question=payload.question,
+        result=response.model_dump(mode="json"),
+    ))
+    await db.commit()
+    return response
+
+
+@router.get(history_path, response_model=AiRequestPage)
+async def list_ai_requests(
+    response: Response,
+    before: uuid.UUID | None = None,
+    limit: int = Query(default=20, ge=1, le=50),
+    access: StudioAccess = Depends(studio_access),
+    db: AsyncSession = Depends(get_db),
+):
+    organization, membership = access
+    scope = (AiRequest.organization_id == organization.id, AiRequest.user_id == membership.user_id)
+    query = select(AiRequest.id, AiRequest.question, AiRequest.created_at).where(*scope)
+    if before is not None:
+        cursor_date = await db.scalar(
+            select(AiRequest.created_at).where(*scope, AiRequest.id == before)
+        )
+        if cursor_date is None:
+            raise HTTPException(404, "AI request not found")
+        query = query.where(tuple_(AiRequest.created_at, AiRequest.id) < tuple_(cursor_date, before))
+    rows = (await db.execute(
+        query.order_by(AiRequest.created_at.desc(), AiRequest.id.desc()).limit(limit + 1)
+    )).mappings().all()
+    response.headers["Cache-Control"] = "private, no-store"
+    return AiRequestPage(
+        items=[AiRequestRead.model_validate(row) for row in rows[:limit]],
+        next_before=rows[limit - 1]["id"] if len(rows) > limit else None,
+    )
+
+
+@router.get(history_path + "/{request_id}", response_model=AiRequestDetail)
+async def get_ai_request(
+    request_id: uuid.UUID,
+    response: Response,
+    access: StudioAccess = Depends(studio_access),
+    db: AsyncSession = Depends(get_db),
+):
+    organization, membership = access
+    entry = await db.scalar(select(AiRequest).where(
+        AiRequest.id == request_id, AiRequest.organization_id == organization.id,
+        AiRequest.user_id == membership.user_id,
+    ))
+    if entry is None:
+        raise HTTPException(404, "AI request not found")
+    response.headers["Cache-Control"] = "private, no-store"
+    return entry

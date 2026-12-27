@@ -5,7 +5,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.atlas import router as atlas_router
+from app.api.chat import router as chat_router
+from app.api.classes import router as classes_router
+from app.api.group_work import router as group_router
+from app.api.health import router as health_router
 from app.api.knowledge import router as knowledge_router
+from app.api.max_channel import router as max_router
+from app.api.portals import router as portals_router
+from app.api.schedule import router as schedule_router
+from app.api.studio_settings import router as settings_router
 from app.api.voice import router as voice_router
 from app.core.db import get_db
 from app.core.security import (
@@ -15,7 +24,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.dependencies import current_user, studio_access
+from app.dependencies import admin_access, current_user, studio_access
 from app.models import (
     Membership,
     Organization,
@@ -37,9 +46,19 @@ from app.schemas import (
     TokenPair,
     UserRead,
 )
+from app.students import find_student, require_personal_data, student_read
 
 router = APIRouter()
+router.include_router(atlas_router)
+router.include_router(chat_router)
+router.include_router(group_router)
+router.include_router(classes_router)
+router.include_router(health_router)
 router.include_router(knowledge_router)
+router.include_router(max_router)
+router.include_router(portals_router)
+router.include_router(schedule_router)
+router.include_router(settings_router)
 router.include_router(voice_router)
 
 
@@ -109,49 +128,54 @@ async def create_organization(payload: OrganizationCreate, user: User = Depends(
 
 
 @router.get("/organizations/{organization_id}/members", response_model=list[MemberRead])
-async def list_members(access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
+async def list_members(access=Depends(admin_access), db: AsyncSession = Depends(get_db)):
     organization, _ = access
     result = await db.execute(select(Membership).options(selectinload(Membership.user)).where(Membership.organization_id == organization.id))
     return result.scalars().all()
 
 
 @router.get("/students", response_model=list[StudentRead])
-async def list_students(organization_id: uuid.UUID, limit: int = Query(default=50, ge=1, le=100), offset: int = Query(default=0, ge=0), access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
-    organization, _ = access
+async def list_students(
+    organization_id: uuid.UUID,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    is_active: bool | None = None,
+    access=Depends(studio_access),
+    db: AsyncSession = Depends(get_db),
+):
+    organization, membership = access
+    query = select(Student).where(Student.organization_id == organization.id)
+    if is_active is not None:
+        query = query.where(Student.is_active == is_active)
     result = await db.execute(
-        select(Student).where(Student.organization_id == organization.id)
-        .order_by(Student.created_at.desc(), Student.id.desc()).offset(offset).limit(limit)
+        query.order_by(Student.created_at.desc(), Student.id.desc()).offset(offset).limit(limit)
     )
-    return result.scalars().all()
+    return [student_read(student, membership.role) for student in result.scalars()]
 
 
 @router.post("/students", response_model=StudentRead, status_code=status.HTTP_201_CREATED)
-async def create_student(organization_id: uuid.UUID, payload: StudentCreate, access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
-    organization, _ = access
+async def create_student(organization_id: uuid.UUID, payload: StudentCreate, access=Depends(admin_access), db: AsyncSession = Depends(get_db)):
+    organization, membership = access
     student = Student(organization_id=organization.id, **payload.model_dump())
     db.add(student)
     await db.commit()
     await db.refresh(student)
-    return student
+    return student_read(student, membership.role)
 
 
 @router.get("/students/{student_id}", response_model=StudentRead)
 async def get_student(student_id: uuid.UUID, organization_id: uuid.UUID, access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
-    organization, _ = access
-    student = await db.scalar(select(Student).where(Student.id == student_id, Student.organization_id == organization.id))
-    if not student:
-        raise HTTPException(status_code=404, detail="Student not found")
-    return student
+    organization, membership = access
+    return student_read(await find_student(db, organization.id, student_id), membership.role)
 
 
 @router.patch("/students/{student_id}", response_model=StudentRead)
-async def update_student(student_id: uuid.UUID, organization_id: uuid.UUID, payload: StudentUpdate, access=Depends(studio_access), db: AsyncSession = Depends(get_db)):
-    organization, _ = access
-    student = await db.scalar(select(Student).where(Student.id == student_id, Student.organization_id == organization.id))
-    if not student:
-        raise HTTPException(status_code=404, detail="Student not found")
+async def update_student(student_id: uuid.UUID, organization_id: uuid.UUID, payload: StudentUpdate, access=Depends(admin_access), db: AsyncSession = Depends(get_db)):
+    organization, membership = access
+    student = await find_student(db, organization.id, student_id, lock=True)
+    require_personal_data(student)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(student, field, value)
     await db.commit()
     await db.refresh(student)
-    return student
+    return student_read(student, membership.role)

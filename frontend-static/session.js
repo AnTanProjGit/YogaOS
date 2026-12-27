@@ -1,4 +1,5 @@
 export const staffRoles = new Set(["owner", "admin", "teacher"]);
+export const adminRoles = new Set(["owner", "admin"]);
 export const roles = { owner: "Владелец", admin: "Администратор", teacher: "Преподаватель", student: "Ученик" };
 
 export function createSession() {

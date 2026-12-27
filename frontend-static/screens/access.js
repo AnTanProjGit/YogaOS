@@ -60,13 +60,13 @@ export function showLogin(root, { mode = "login", email = "", notice = "", signa
   }, { signal });
 }
 
-export function showStudioEntry(root, { memberships, creating, select, create, check, setCreating, logout, signal }) {
+export function showStudioEntry(root, { memberships, creating, select, create, accept, check, setCreating, logout, signal }) {
   root.innerHTML = `<main class="auth-layout">${intro()}<section class="auth-main">
     <div class="auth-panel">
       <button type="button" class="text-button exit-auth" data-logout>${icon("logout", 17)} Выйти</button>
       <header class="auth-heading"><h1>${creating ? "Создайте студию" : "Выберите студию"}</h1>
         <p>${creating ? "Укажите название студии и её короткий адрес." : "Выберите рабочее пространство, которое хотите открыть."}</p></header>
-      ${creating ? `<form class="stack">
+      ${creating ? `<form class="stack" data-create-form>
         ${field("name", "Название студии", { attrs: 'required minlength="2" maxlength="200" placeholder="Например, Тихий сад"' })}
         ${field("slug", "Короткий адрес", { attrs: 'required minlength="2" maxlength="100" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" autocomplete="off" placeholder="tihiy-sad"' })}
         <p class="field-help">Строчные латинские буквы и цифры. Слова можно разделить дефисом.</p>
@@ -76,6 +76,10 @@ export function showStudioEntry(root, { memberships, creating, select, create, c
         <span class="avatar">${initials(studio.name)}</span><span><strong>${esc(studio.name)}</strong>
         <small>${esc(roles[studio.role])}</small></span>${icon("chevron", 17)}</button>`).join("")}</div>
         <button type="button" class="button secondary" data-create>${icon("plus", 17)} Создать студию</button>`}
+      <form class="stack invite-form" data-accept-form>
+        ${field("code", "Код приглашения", { attrs: 'required minlength=43 maxlength=43 autocomplete="off"' })}
+        ${formMessages}<div><button type="submit" class="button secondary">Принять приглашение</button></div>
+      </form>
     </div>
   </section></main>`;
 
@@ -84,7 +88,8 @@ export function showStudioEntry(root, { memberships, creating, select, create, c
   root.querySelectorAll("[data-studio]").forEach((button) => {
     button.onclick = () => select(button.dataset.studio);
   });
-  const form = root.querySelector("form");
+  bindForm(root.querySelector("[data-accept-form]"), ({ code }) => accept({ code: code.trim() }), { signal });
+  const form = root.querySelector("[data-create-form]");
   if (form) bindForm(form, async (values) => {
     values.name = values.name.trim();
     if (values.name.length < 2) throw fieldProblem("name", "Введите не менее 2 символов.");

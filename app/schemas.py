@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -89,6 +90,8 @@ class StudentRead(StudentCreate):
     organization_id: uuid.UUID
     is_active: bool
     created_at: datetime
+    anonymized_at: datetime | None = None
+    account_linked: bool = False
 
 
 class KnowledgeSourceCreate(BaseModel):
@@ -118,6 +121,7 @@ class KnowledgeSourceRead(BaseModel):
     created_at: datetime
     indexed_at: datetime | None
     processing_error: str | None = None
+    student_visible: bool = False
     file: KnowledgeFileRead | None = None
 
 
@@ -146,9 +150,27 @@ class AiCitation(BaseModel):
     chunk_index: int
     source_type: str
     file_url: str | None = None
+    indexed_at: datetime | None = None
 
 
 class AiAskResponse(BaseModel):
     answer: str
     citations: list[AiCitation]
     grounded: bool
+    generation_status: Literal["disabled", "generated", "limit", "unavailable"] = "disabled"
+
+
+class AiRequestRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    question: str
+    created_at: datetime
+
+
+class AiRequestDetail(AiRequestRead):
+    result: AiAskResponse
+
+
+class AiRequestPage(BaseModel):
+    items: list[AiRequestRead]
+    next_before: uuid.UUID | None

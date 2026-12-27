@@ -10,6 +10,7 @@ const paths = {
   book: '<path d="M12 7c-3-3-6-3-10-2v14c4-1 7-1 10 2 3-3 6-3 10-2V5c-4-1-7-1-10 2v14"/>',
   spark: '<path d="M10 3c1 5 3 7 8 8-5 1-7 3-8 8-1-5-3-7-8-8 5-1 7-3 8-8Zm9 11v7m-3.5-3.5h7"/>',
   studio: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 21v-5h6v5M9 8h.01M15 8h.01M9 12h.01M15 12h.01"/>',
+  settings: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--sidebar-bg, #f8f6ee)"/><circle cx="16" cy="12" r="2" fill="var(--sidebar-bg, #f8f6ee)"/><circle cx="10" cy="18" r="2" fill="var(--sidebar-bg, #f8f6ee)"/>',
   arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   left: '<path d="M20 12H5m6-6-6 6 6 6"/>',
   diagonal: '<path d="M6 18 18 6M8 6h10v10"/>',
@@ -133,7 +134,7 @@ export function bindForm(form, submit, { signal, onError, verify } = {}) {
     pending(true);
     let waitingForCheck = false;
     try {
-      await submit(values);
+      await submit(values, event.submitter);
     } catch (error) {
       if (signal?.aborted || error.name === "AbortError") return;
       const mapped = onError?.(error, values) || error;

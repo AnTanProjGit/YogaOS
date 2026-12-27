@@ -42,5 +42,9 @@ def require_roles(*roles: Role):
     return dependency
 
 
-STUDIO_ROLES = (Role.owner, Role.admin, Role.teacher)
+StudioAccess = tuple[Organization, Membership]
+ADMIN_ROLES = (Role.owner, Role.admin)
+STUDIO_ROLES = (*ADMIN_ROLES, Role.teacher)
 studio_access = require_roles(*STUDIO_ROLES)
+admin_access = require_roles(*ADMIN_ROLES)
+student_access = require_roles(Role.student)

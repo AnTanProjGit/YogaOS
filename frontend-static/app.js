@@ -1,9 +1,15 @@
 import { createApi } from "./api.js";
 import { currentRoute, go } from "./router.js";
-import { createSession, roles, staffRoles } from "./session.js";
+import { adminRoles, createSession, roles, staffRoles } from "./session.js";
 import { brand, esc, heading, icon, initials, loadError, stateCard } from "./ui.js";
 import { showLogin, showStudioEntry } from "./screens/access.js";
-import { showAi, showLibrary } from "./screens/library.js";
+import { showAi } from "./screens/ai.js";
+import { showAtlas } from "./screens/atlas.js";
+import { showClasses } from "./screens/classes.js";
+import { showChat } from "./screens/chat.js";
+import { showLibrary } from "./screens/library.js";
+import { showSchedule } from "./screens/schedule.js";
+import { showSettings } from "./screens/settings.js";
 import { showStudents } from "./screens/students.js";
 import { showStudio } from "./screens/studio.js";
 import { showToday } from "./screens/today.js";
@@ -14,9 +20,13 @@ const api = createApi(() => clearContext("Сессия истекла. Войд�
 const navigation = [
   ["today", "/", "home", "Сегодня"],
   ["students", "/students", "users", "Ученики"],
+  ["classes", "/classes", "date", "Занятия"],
+  ["schedule", "/schedules", "date", "Расписание"],
   ["library", "/library", "book", "Библиотека"],
   ["ai", "/ai", "spark", "Репетитор"],
+  ["chat", "/chat", "spark", "AI-чат"],
   ["studio", "/studio", "studio", "Студия"],
+  ["settings", "/settings", "settings", "Настройки"],
 ];
 
 let screen = new AbortController();
@@ -27,7 +37,7 @@ let checking = false;
 let login = { mode: "login", email: "", notice: "" };
 
 function newMemory() {
-  return { students: { page: 0, query: "", status: "all" }, ai: { question: "", entry: null } };
+  return { students: { page: 0, query: "", status: "all" }, ai: { question: "", entry: null }, chat: { turns: [] } };
 }
 
 function clearContext(notice = "") {
@@ -74,6 +84,15 @@ function studioEntry(signal) {
       const studio = await api.request("/organizations", { method: "POST", body, signal });
       if (!signal.aborted) enterNewStudio(studio);
     },
+    accept: async (body) => {
+      const studio = await api.request("/studio/invitations/accept", { method: "POST", body, signal });
+      if (signal.aborted) return;
+      const memberships = await api.request("/me/organizations", { signal });
+      if (signal.aborted) return;
+      session.establish(session.user, memberships);
+      go("/", { replace: true });
+      openStudio(studio.organization_id);
+    },
     check: async ({ slug }) => {
       const organizations = await api.request("/me/organizations", { signal });
       const studio = organizations.find((entry) => entry.slug === slug);
@@ -95,6 +114,7 @@ function studioMenu(studio) {
         ${entry.organization_id === studio.organization_id ? 'aria-current="true"' : ""}>
         <span>${esc(entry.name)}<small>${esc(roles[entry.role])}</small></span></button>`).join("")}
       <button type="button" data-new-studio>${icon("plus", 17)} Создать студию</button>
+      <button type="button" data-join-studio>${icon("arrow", 17)} Принять приглашение</button>
     </div></details>`;
 }
 
@@ -108,8 +128,9 @@ function renderShell(route, signal) {
         <a class="brand-link" href="#/" aria-label="YogaOS — Сегодня">${brand}</a>
         ${studioMenu(studio)}
         ${staff ? `<nav class="navigation" aria-label="Разделы кабинета">
-          ${navigation.map(([section, path, symbol, label]) => `<a href="#${path}"
-            ${route.section === section ? 'aria-current="page"' : ""}>${icon(symbol, 20)}<span>${label}</span></a>`).join("")}
+          ${navigation.filter(([section]) => !["settings", "studio"].includes(section) || adminRoles.has(studio.role))
+            .map(([section, path, symbol, label]) => `<a href="#${path}"
+            ${route.section === section || (section === "classes" && route.section === "atlas") ? 'aria-current="page"' : ""}>${icon(symbol, 20)}<span>${label}</span></a>`).join("")}
         </nav>` : ""}
         <div class="sidebar-footer">
           <div class="account"><span class="avatar">${initials(user.full_name)}</span>
@@ -148,6 +169,12 @@ function renderShell(route, signal) {
     choosing = true;
     creating = true;
     render();
+  };
+  root.querySelector("[data-join-studio]").onclick = () => {
+    choosing = true;
+    creating = false;
+    render();
+    root.querySelector("#field-code")?.focus();
   };
 
   const target = root.querySelector("#content");
@@ -218,15 +245,21 @@ function render(moveFocus = false) {
     target.innerHTML = `${heading("Запись недоступна")}
       <section class="panel">${stateCard("Проверьте доступ к студии", "", '<a class="button secondary" href="#/">На главную</a>')}</section>`;
   } else if (!staffRoles.has(studio.role)) {
-    target.innerHTML = `${heading("Студия", studio.name)}
-      <section class="panel">${stateCard("Кабинет ученика готовится", "Для вашей роли сейчас доступен выбор студии.", "", "users")}</section>`;
+    if (["today", "chat"].includes(route.section)) void showChat(target, ctx, true);
+    else target.innerHTML = `${heading("Доступ ограничен")}<section class="panel">
+      ${stateCard("Откройте кабинет ученика", "", '<a class="button secondary" href="#/chat">Помощник по йоге</a>')}</section>`;
   } else {
     switch (route.section) {
       case "today": void showToday(target, ctx); break;
       case "students": void showStudents(target, route, ctx); break;
       case "library": void showLibrary(target, route, ctx); break;
-      case "ai": showAi(target, ctx); break;
+      case "ai": void showAi(target, route, ctx); break;
+      case "chat": void showChat(target, ctx, false); break;
       case "studio": void showStudio(target, ctx); break;
+      case "settings": void showSettings(target, ctx); break;
+      case "atlas": void showAtlas(target, route, ctx); break;
+      case "classes": void showClasses(target, route, ctx); break;
+      case "schedule": void showSchedule(target, route, ctx); break;
       default:
         target.innerHTML = `${heading("Страница не найдена")}
           <section class="panel">${stateCard("Проверьте адрес", "", '<a class="button secondary" href="#/">На главную</a>')}</section>`;

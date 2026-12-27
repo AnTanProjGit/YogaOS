@@ -1,6 +1,8 @@
 import { date, esc, heading, icon, initials, loading, loadError, ornament, stateCard } from "../ui.js";
+import { adminRoles } from "../session.js";
 
 export function studentStatus(student) {
+  if (student.anonymized_at) return '<span class="pill neutral">Обезличен</span>';
   return `<span class="pill ${student.is_active ? "positive" : "neutral"}">${student.is_active ? "Активен" : "В архиве"}</span>`;
 }
 
@@ -28,9 +30,10 @@ export async function showToday(target, ctx) {
       <section class="panel dashboard-panel" aria-labelledby="quick-title">
         <div class="panel-heading"><h2 id="quick-title">Быстрые действия</h2></div>
         <div class="quick-list">
-          ${quickAction("/students/new", "plus", "Добавить ученика", "Создать карточку", "sage")}
+          ${adminRoles.has(ctx.studio.role) ? quickAction("/students/new", "plus", "Добавить ученика", "Создать карточку", "sage") : ""}
+          ${quickAction("/schedules", "date", "Открыть расписание", "Посмотреть занятия и записи", "sage")}
           ${quickAction("/library/new", "book", "Добавить материал", "Пополнить библиотеку", "sand")}
-          ${quickAction("/studio", "studio", "Открыть студию", "Посмотреть участников", "sage")}
+          ${adminRoles.has(ctx.studio.role) ? quickAction("/studio", "studio", "Открыть студию", "Посмотреть участников", "sage") : ""}
         </div>
       </section>
     </div>`;

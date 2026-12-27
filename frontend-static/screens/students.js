@@ -1,7 +1,11 @@
 import {
   backLink, bindForm, date, esc, field, fieldProblem, formMessages, heading, icon, initials, loading, loadError, stateCard,
 } from "../ui.js";
+import { showHealth } from "./health.js";
+import { showClassAssignments } from "./classes.js";
+import { bindInvitation, invitationForm } from "./invitation.js";
 import { studentPath, studentStatus } from "./today.js";
+import { adminRoles } from "../session.js";
 
 const pageSize = 12;
 const studentFields = ["full_name", "email", "phone", "notes"];
@@ -34,14 +38,16 @@ async function showRegistry(target, route, ctx) {
   if (ctx.signal.aborted) return;
 
   if (!page.length) {
-    target.innerHTML = stateCard("Пока нет учеников", "Добавьте первую карточку ученика.",
-      '<a class="button secondary" href="#/students/new">Добавить ученика</a>', "users");
+    const action = adminRoles.has(ctx.studio.role) ?
+      '<a class="button secondary" href="#/students/new">Добавить ученика</a>' : "";
+    target.innerHTML = stateCard("Пока нет учеников", "", action, "users");
     return;
   }
   target.innerHTML = `<div class="registry-tools">
     <div class="registry-fields">
       <label class="sr-only" for="student-search">Поиск на странице</label>
-      <div class="search">${icon("search", 18)}<input type="search" id="student-search" value="${esc(filters.query)}" placeholder="Имя, email или телефон" aria-describedby="search-scope"></div>
+      <div class="search">${icon("search", 18)}<input type="search" id="student-search" value="${esc(filters.query)}"
+        placeholder="${adminRoles.has(ctx.studio.role) ? "Имя, email или телефон" : "Код ученика"}" aria-describedby="search-scope"></div>
       <label class="sr-only" for="student-status">Статус на странице</label>
       <select id="student-status">
         <option value="all" ${filters.status === "all" ? "selected" : ""}>Все статусы</option>
@@ -151,28 +157,54 @@ function studentForm(target, ctx, student) {
 function showProfile(target, student, ctx) {
   const path = studentPath(student);
   const archive = student.is_active;
+  const admin = adminRoles.has(ctx.studio.role);
+  const editable = admin && !student.anonymized_at;
   target.innerHTML = `<div class="detail-body">
     ${backLink("/students", "К списку учеников")}
     <div class="profile-heading"><span class="avatar avatar-large">${initials(student.full_name)}</span>
     <div><h2>${esc(student.full_name)}</h2>${studentStatus(student)}</div></div>
     <div class="record-tab">Профиль</div>
     <dl class="profile-fields">
-      <div><dt>Электронная почта</dt><dd>${esc(student.email || "Не указана")}</dd></div>
-      <div><dt>Телефон</dt><dd>${esc(student.phone || "Не указан")}</dd></div>
+      ${editable ? `<div><dt>Электронная почта</dt><dd>${esc(student.email || "Не указана")}</dd></div>` : ""}
+      ${admin ? `<div><dt>Телефон</dt><dd>${esc(student.phone || "Не указан")}</dd></div>` : ""}
       <div><dt>Карточка создана</dt><dd>${esc(date(student.created_at))}</dd></div>
-      <div class="long-field"><dt>Общая заметка</dt><dd>${esc(student.notes || "Заметок пока нет")}</dd></div>
+      ${editable ? `<div class="long-field"><dt>Общая заметка</dt><dd>${esc(student.notes || "Заметок пока нет")}</dd></div>
+        <div><dt>Аккаунт ученика</dt><dd>${student.account_linked ? "Связан" : "Ожидает приглашения"}</dd></div>` : ""}
     </dl>
-    <div class="button-row"><a class="button secondary" href="#${ctx.link(path + "/edit")}">${icon("edit", 17)} Редактировать</a>
-      <button class="button text-button" type="button" data-archive>${icon(archive ? "archive" : "rotate", 17)}
-      ${archive ? "В архив" : "Восстановить"}</button></div>
-    <dialog aria-labelledby="archive-title"><form class="stack">
+    <div class="button-row">${editable ? `<a class="button secondary" href="#${ctx.link(path + "/edit")}">${icon("edit", 17)} Редактировать</a>` : ""}
+      ${!student.anonymized_at ? `<a class="button secondary" href="#${ctx.link(path + "/health")}">Здоровье и практика</a>` : ""}
+      <a class="button secondary" href="#${ctx.link(path + "/assignments")}">Назначенные занятия</a>
+      ${editable ? `<button class="button text-button" type="button" data-archive>${icon(archive ? "archive" : "rotate", 17)}
+      ${archive ? "В архив" : "Восстановить"}</button>
+      <button class="button text-button" type="button" data-anonymize>Обезличить данные</button>` : ""}</div>
+    ${editable && archive && !student.account_linked ? `<details class="invite-form"><summary>Пригласить ученика</summary>${invitationForm(student)}</details>` : ""}
+    ${editable ? `<dialog aria-labelledby="archive-title" data-archive-dialog><form class="stack">
       <h2 id="archive-title">${archive ? "Архивировать ученика?" : "Восстановить ученика?"}</h2>
       <p>${archive ? "Карточка сохранится в реестре со статусом «В архиве»." : "Карточка снова получит статус «Активен»."}</p>
       ${formMessages}<div class="button-row"><button type="button" class="button secondary" data-close autofocus>Отмена</button>
       <button type="submit" class="button primary">${archive ? "Архивировать" : "Восстановить"}</button></div>
     </form></dialog>
+    <dialog aria-labelledby="anonymize-title" data-anonymize-dialog><form class="stack">
+      <h2 id="anonymize-title">Обезличить карточку?</h2>
+      <p>В CRM сохранятся ФИО и телефон. Email, заметки и сведения о здоровье будут удалены. Аккаунт, связь с MAX и будущие записи будут отозваны. Тренер продолжит видеть код ученика.</p>
+      ${formMessages}<div class="button-row">
+        <button type="button" class="button secondary" data-close autofocus>Назад</button>
+        <button type="submit" class="button primary">Обезличить</button></div>
+    </form></dialog>` : ""}
   </div>`;
-  const dialog = target.querySelector("dialog");
+  if (!editable) return;
+  const invitation = target.querySelector("[data-invitation]");
+  if (invitation) bindInvitation(invitation, ctx, student);
+  const anonymize = target.querySelector("[data-anonymize-dialog]");
+  const anonymizeOpener = target.querySelector("[data-anonymize]");
+  anonymizeOpener.onclick = () => anonymize.showModal();
+  anonymize.querySelector("[data-close]").onclick = () => anonymize.close();
+  anonymize.onclose = () => anonymizeOpener.focus();
+  bindForm(anonymize.querySelector("form"), async () => {
+    await ctx.request(`/students/${student.id}/anonymize`, { method: "POST" });
+    if (!ctx.signal.aborted) ctx.render();
+  }, { signal: ctx.signal });
+  const dialog = target.querySelector("[data-archive-dialog]");
   const opener = target.querySelector("[data-archive]");
   const close = target.querySelector("[data-close]");
   opener.onclick = () => dialog.showModal();
@@ -200,8 +232,9 @@ function showProfile(target, student, ctx) {
 
 export async function showStudents(target, route, ctx) {
   const detail = route.view !== "list";
-  target.innerHTML = `${heading("Ученики", "Карточки, контакты и статусы учеников.",
-    '<a class="button primary" href="#/students/new">' + icon("plus", 18) + ' Добавить ученика</a>')}
+  const admin = adminRoles.has(ctx.studio.role);
+  target.innerHTML = `${heading("Ученики", admin ? "Карточки, контакты и статусы учеников." : "",
+    admin ? '<a class="button primary" href="#/students/new">' + icon("plus", 18) + ' Добавить ученика</a>' : "")}
     <div class="student-workspace ${detail ? "has-detail" : ""}">
       <section class="panel registry"><div class="panel-heading"><h2>Реестр учеников</h2></div>
         <div id="student-registry">${loading}</div></section>
@@ -211,12 +244,18 @@ export async function showStudents(target, route, ctx) {
     </div>`;
   void showRegistry(target.querySelector("#student-registry"), route, ctx);
   const panel = target.querySelector("#student-detail");
+  if (!admin && ["new", "edit"].includes(route.view)) {
+    panel.innerHTML = stateCard("Нужны права администратора");
+    return;
+  }
   if (route.view === "new") studentForm(panel, ctx);
   if (!route.id) return;
   try {
     const student = await ctx.request(`/students/${route.id}`);
     if (ctx.signal.aborted) return;
-    if (route.view === "edit") studentForm(panel, ctx, student);
+    if (route.view === "edit" && !student.anonymized_at) studentForm(panel, ctx, student);
+    else if (route.view === "health") await showHealth(panel, student, ctx);
+    else if (route.view === "assignments") await showClassAssignments(panel, student, route, ctx);
     else showProfile(panel, student, ctx);
   } catch (error) {
     if (!ctx.signal.aborted) panel.innerHTML = loadError(error, backLink("/students", "К списку учеников"));
